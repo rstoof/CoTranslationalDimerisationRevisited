@@ -510,7 +510,7 @@ def fig7():
 
 # ------------------------------------------------------------------------------- transcription factors
 def fig_tf():
-    """Could a transcription factor bind DNA while it is translated? (paper/notes_tf_colocalisation.md)
+    """Could a transcription factor bind DNA while it is translated? (Supplementary note 1, Supplementary Figure S1)
     A: E. coli TFs with at most three target operons: fraction with a binding site within X of the gene, by the
     time the DNA-binding domain is outside the ribosome before release (compute_tf_genome.py).
     B: effective concentration of the N-terminus of a nascent chain at a site on the DNA of its own gene

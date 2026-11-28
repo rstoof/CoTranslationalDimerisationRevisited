@@ -298,7 +298,7 @@ def numbers_gene3d():
 
 
 def numbers_tf():
-    """paper/notes_tf_colocalisation.md: gene order of E. coli transcription factors and the cis effective concentration
+    """Supplementary note 1: gene order of E. coli transcription factors and the cis effective concentration
     of a nascent N-terminus (compute_tf_genome.py, compute_cis3d.py). Written with Claude Sonnet 5.5."""
     T = pickle.load(open(ROOT / "results" / "tf_genome.pkl", "rb"))
     N = {"tf_single": T["n_tf_single"], "tf_with_sites": T["n_with_sites"], "tf_with_dbd": T["n_with_dbd"], "tf_autoreg_all": T["n_auto"]}

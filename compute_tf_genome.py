@@ -7,7 +7,7 @@ DNA-binding domain leaves the ribosome early (a long window between the emergenc
 release of the chain, as for the interface in the competence-window model). A factor whose domain is at the
 C-terminus has no such window. This script tests that prediction on RegulonDB and UniProt data. The
 confounders (families, gene regulation by neighbours, co-transfer of regulons) are discussed in
-paper/notes_tf_colocalisation.md.
+Supplementary note 1 of paper/manuscript.md.
 
 Data: python3 fetch_data.py tf   (RegulonDB 14.5.1 tables, not redistributed; UniProt, CC BY 4.0; PaxDb 5.0 abundances, not redistributed)
 Writes results/tf_genome.pkl (aggregate results) and results/tf_genome_table.pkl (per-TF table, not tracked by git,

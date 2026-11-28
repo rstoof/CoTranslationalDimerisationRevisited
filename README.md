@@ -29,7 +29,7 @@ A nascent chain can dimerise only while its dimerisation interface is outside th
 | `ctd/structure.py`, `ctd/pairgeom.py` | mmCIF reader, tunnel exits, nascent chains around the real ribosome shape |
 | `ctd/chain3d.c`, `ctd/chain3d.py` | three-dimensional dynamics of two nascent chains on a tethered pair of ribosomes |
 | `ctd/gene3d.c`, `ctd/gene3d.py` | nascent chains on two transcripts of one gene: expressome structure, polymerases on a worm-like DNA |
-| `ctd/cis3d.py`, `compute_cis3d.py`, `compute_tf_genome.py` | exploration of transcription factors that bind DNA while they are translated: effective concentration of a nascent chain at a site on its own DNA, and the gene order of *E. coli* transcription factors ([notes](paper/notes_tf_colocalisation.md)) |
+| `ctd/cis3d.py`, `compute_cis3d.py`, `compute_tf_genome.py` | exploration of transcription factors that bind DNA while they are translated: effective concentration of a nascent chain at a site on its own DNA, and the gene order of *E. coli* transcription factors (Supplementary note 1 of the manuscript) |
 | `paper/render/` | molecular graphics: `render.py` (Figure 2A), `movie.py` (Figure 4A–F and the movie), `gene.py` (Figure 7A) |
 | `ctd/geometry.py`, `ctd/polysome.c`, `ctd/circuits.py` | the 2020 model: equations 1–3, the repressilator and the toggle switch |
 | `compute_*.py` | run the analyses and write `results/*.pkl` |
@@ -42,6 +42,7 @@ A nascent chain can dimerise only while its dimerisation interface is outside th
 Requires Python 3 with numpy, scipy and matplotlib, and a C compiler (`cc`).
 
     python3 paper/make_figures.py        # figures from the stored results
+    .venv/bin/python paper/build_pdf.py both   # PDFs of the manuscript and of the notes for the author (needs Chrome and internet; pip install markdown-it-py mdit-py-plugins)
     python3 paper/quoted_numbers.py      # every number quoted in the manuscript
 
 To recompute from the stored derived data:

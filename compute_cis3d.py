@@ -1,5 +1,5 @@
 """Effective concentration of the N-terminal end of a nascent chain at a binding site on the DNA of its own gene
-(cis), against the distance between the polymerase and the site (notes in paper/notes_tf_colocalisation.md).
+(cis), against the distance between the polymerase and the site (Supplementary note 1 of paper/manuscript.md).
 Chains of 160 exposed residues (and 100 and 250 at one distance); the ribosome is either coupled to the
 polymerase (expressome of PDB 6ZTJ) or 360 nt behind it; the site is upstream or downstream of the polymerase.
 Beyond 3.2 kb the values follow d^-3/2 (Gaussian DNA), as in the table of compute_gene3d.py.
