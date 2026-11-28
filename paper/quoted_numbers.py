@@ -222,10 +222,143 @@ def numbers_3d():
     return N
 
 
+def numbers_gene3d():
+    """Section 2.7, Methods 4.7-4.8, Figure 7: two transcribing complexes on one gene."""
+    import json
+    from ctd.sim2 import ceff_tether
+    T = pickle.load(open(ROOT / "results" / "gene3d.pkl", "rb"))
+    R = pickle.load(open(ROOT / "results" / "tests.pkl", "rb"))
+    meta = json.loads((ROOT / "paper" / "figures" / "render_gene.json").read_text())
+    N = {}
+    for p, tag in (("6ZTJ", "z"), ("6X7K", "x")):
+        s = T["summary"][p]
+        N[f"g_rmsd_{tag}"], N[f"g_angle_{tag}"] = s["rmsd_superposition"], s["dna_angle"]
+        N[f"g_bpup_{tag}"], N[f"g_bpdown_{tag}"], N[f"g_inrnap_{tag}"] = s["bp_up"], s["bp_down"], s["nt_in_rnap"]
+        N[f"g_rstruct_{tag}"], N[f"g_exit_rnaexit_{tag}"], N[f"g_exit_dna_{tag}"] = s["r_struct"], s["exit_to_rna_exit"] / 10, s["exit_to_dna"] / 10
+        N[f"g_free_offset_{tag}"] = s["bp_ahead"] + s["bp_behind"]
+    ng, dg, rg = list(T["n_grid"]), np.asarray(T["d_grid"]), list(T["r_grid"])
+    i = ng.index(160); k360 = rg.index(360)
+    cc, tt = T["table"][i, i, :, 0, 0], T["table"][i, i, :, k360, k360]
+    j = int(np.argmax(cc))
+    N["g_cc_peak_d"], N["g_cc_peak"] = int(dg[j]), cc[j] * 1e9
+    for d in (36, 45, 110, 200, 480, 1130, 2700):
+        q = list(dg).index(d)
+        N[f"g_cc_{d}"], N[f"g_tt_{d}"] = cc[q] * 1e9, tt[q] * 1e9
+        N[f"g_cc_old_{d}"] = ceff_tether(160, 160, d, 40, 40) * 1e9
+        N[f"g_tt_old_{d}"] = ceff_tether(160, 160, d, 360, 360) * 1e9
+        N[f"g_ccx_{d}"] = T["table_6X7K"][i, i, q, 0, 0] * 1e9
+    ratio = T["table_6X7K"][i, i, :, 0, 0] / cc
+    N["g_x_ratio_lo"], N["g_x_ratio_hi"] = float(ratio[dg >= 60].min()), float(ratio[dg >= 60].max())
+    dev = []
+    for r in (40, 360):
+        base = T["table"][i, i, :, rg.index(r), rg.index(r)]
+        for Pv in (400.0, 600.0):
+            v = np.array([T["cells"][("6ZTJ", int(d), r, r, Pv)]["table"][i, i] for d in dg])
+            dev.append(np.abs(np.log(v / base)))
+    dev = np.array(dev)
+    N["g_P_maxfold"] = float(np.exp(dev.max()))
+    N["g_P_maxfold_short"] = float(np.exp(dev[:, dg <= 640].max()))
+    cells = [v for kk, v in T["cells"].items() if kk[0] == "6ZTJ" and kk[4] == T["P"]]
+    N["g_cells"], N["g_maxchunks"] = len(cells), max(c["chunks"] for c in cells)
+    c100 = ng.index(100)
+    N["g_max_rse"] = 100 * max(max(c["rse"][a, a] for a in range(c100, ng.index(400) + 1)) for c in cells)
+    for p, tag in (("6ZTJ", "z"), ("6X7K", "x")):
+        c = T["cells"][(p, 200, 40, 40, T["P"])]
+        N[f"g_acc200_{tag}"], N[f"g_dnarej200_{tag}"] = c["acceptance"], c["rejected"]["dna"]
+    N["g_exit_q1"], N["g_exit_q2"], N["g_exit_q3"] = (x / 10 for x in meta["c_weighted_exit_distance_quartiles_A"])
+    N["g_render_exit"] = meta["exit_distance_A"] / 10
+    # gene-locus simulation
+    Lc = R["locus"]; kt = Lc["ktx"]; lab = "N-terminal interface"
+    pick = lambda key, q: Lc[key][int(np.argmin(abs(kt - q)))]
+    keys = {"new": (lab, "territory 0.2 um"), "old": (lab, "territory 0.2 um", "tether"),
+            "cl": (lab, "territory 0.2 um", "coupled lead"), "clold": (lab, "territory 0.2 um", "coupled lead, tether"),
+            "clx": (lab, "territory 0.2 um", "coupled lead, 6X7K"), "x": (lab, "territory 0.2 um", "6X7K")}
+    for tag, key in keys.items():
+        if key not in Lc:
+            continue
+        for q, qt in ((0.01, "001"), (0.1, "01"), (1.0, "1")):
+            r = pick(key, q)
+            N[f"L_{tag}_sib_{qt}"] = 100 * r["sibling"]
+            N[f"L_{tag}_cis_{qt}"] = 100 * r["cis"]
+            N[f"L_{tag}_both_{qt}"] = 100 * r["sibling_both_coupled"]
+            N[f"L_{tag}_none_{qt}"] = 100 * r["sibling_none_coupled"]
+            N[f"L_{tag}_spacing_{qt}"] = r["sibling_spacing_bp"]
+            N[f"L_{tag}_pairs_{qt}"] = r["sibling_pairs"]
+        rr = Lc[key]
+        tx = np.array([q["tx_rate"] for q in rr]); prot = np.array([q["protein_rate"] for q in rr])
+        trn = np.array([(q["sibling"] + q["territory"]) if q["sibling"] * q["n"] >= 6 else np.nan for q in rr]) * prot / 2
+        ok = np.isfinite(trn)
+        N[f"L_{tag}_slope_trans"] = float(np.polyfit(np.log(tx[ok]), np.log(trn[ok]), 1)[0])
+        N[f"L_{tag}_txmax"] = float(tx.max())
+    if "bursty, coupled lead" in Lc:
+        b = Lc["bursty, coupled lead"]["res"]
+        btx = np.array([q["tx_rate"] for q in b]); btr = np.array([(q["sibling"] + q["territory"]) * q["protein_rate"] / 2 for q in b])
+        N["L_cl_slope_switch"] = float(np.polyfit(np.log(btx), np.log(btr), 1)[0])
+    return N
+
+
+def numbers_tf():
+    """paper/notes_tf_colocalisation.md: gene order of E. coli transcription factors and the cis effective concentration
+    of a nascent N-terminus (compute_tf_genome.py, compute_cis3d.py). Written with Claude Sonnet 5.5."""
+    T = pickle.load(open(ROOT / "results" / "tf_genome.pkl", "rb"))
+    N = {"tf_single": T["n_tf_single"], "tf_with_sites": T["n_with_sites"], "tf_with_dbd": T["n_with_dbd"], "tf_autoreg_all": T["n_auto"]}
+    for lab, tag in (("all TFs", "all"), ("<= 10 target operons", "le10"), ("<= 3 target operons", "le3"), ("1 target operon", "one")):
+        for X in (1000, 3000, 10000, 30000):
+            o = T["overall"][(lab, X)]
+            N[f"tf_{tag}_{X // 1000}kb_n"], N[f"tf_{tag}_{X // 1000}kb_obs"], N[f"tf_{tag}_{X // 1000}kb_exp"] = o["n"], o["observed"], o["expected"]
+    for X in (1000, 3000, 10000, 30000):
+        q = T["groups"][("<= 3 target operons", "window >= 8 s vs < 3 s", X)]
+        k = f"tf_win_{X // 1000}kb"
+        N[k + "_nA"], N[k + "_fA"], N[k + "_nB"], N[k + "_fB"], N[k + "_p"] = q["n_a"], q["obs_a"], q["n_b"], q["obs_b"], q["p"]
+    for lab, k in T["bins"].items():
+        N["tf_bin_" + lab.replace(" ", "_").replace("-", "_").replace(".", "")] = k
+    N["tf_bin_n"] = T["bins_n"]
+    if (ROOT / "results" / "tf_genome_CS.pkl").exists():     # confirmed and strongly supported interactions only
+        S = pickle.load(open(ROOT / "results" / "tf_genome_CS.pkl", "rb"))
+        q = S["groups"][("<= 3 target operons", "window >= 8 s vs < 3 s", 1000)]
+        N["tf_cs_nA"], N["tf_cs_fA"], N["tf_cs_nB"], N["tf_cs_fB"], N["tf_cs_p"] = q["n_a"], q["obs_a"], q["n_b"], q["obs_b"], q["p"]
+        N["tf_cs_min_p"] = min(v["p"] for v in S["groups"].values())
+    allp = [v["p"] for v in T["groups"].values()]
+    N["tf_tests"], N["tf_min_p"], N["tf_n_p_below_005"] = len(allp), min(allp), sum(p < 0.05 for p in allp)
+    sp = T["spearman"]["<= 10 target operons"]
+    N["tf_spearman_n"], N["tf_spearman_rho"], N["tf_spearman_p"] = sp["n"], sp["rho"], sp["p"]
+    a = T["auto"]["window >= 8 s vs < 3 s"]
+    N["tf_auto_nA"], N["tf_auto_fA"], N["tf_auto_nB"], N["tf_auto_fB"], N["tf_auto_p"] = a["n_a"], a["frac_a"], a["n_b"], a["frac_b"], a["p_strat"]
+    if "copies" in T:
+        cp = T["copies"]
+        N["tf_copies_n"], N["tf_copies_q25"], N["tf_copies_median"], N["tf_copies_q75"] = cp["n"], cp["quartiles"][1], cp["quartiles"][2], cp["quartiles"][3]
+        N["tf_copies_below35"], N["tf_copies_below10"], N["tf_copies_below100"] = 100 * cp["below"][35], 100 * cp["below"][10], 100 * cp["below"][100]
+        for lab, tag in (("<= 3 target operons", "le3"), ("<= 10 target operons", "le10"), ("all TFs", "all")):
+            s = cp["spearman"][lab]
+            N[f"tf_copies_{tag}_n"], N[f"tf_copies_{tag}_rho"], N[f"tf_copies_{tag}_p"] = s["n"], s["rho"], s["p"]
+            N[f"tf_copies_{tag}_f10_low"], N[f"tf_copies_{tag}_f10_high"] = s["f10_low"], s["f10_high"]
+        for cl, ctag in (("low copy", "low"), ("high copy", "high")):
+            for X in (1000, 3000, 10000):
+                o = cp["window"][(cl, "<= 10 target operons", X)]
+                k = f"tf_copies_{ctag}_win_{X // 1000}kb"
+                N[k + "_nA"], N[k + "_fA"], N[k + "_nB"], N[k + "_fB"], N[k + "_p"] = o["n_a"], o["obs_a"], o["n_b"], o["obs_b"], o["p"]
+    if (ROOT / "results" / "cis3d.pkl").exists():
+        C = pickle.load(open(ROOT / "results" / "cis3d.pkl", "rb"))
+        one = 1.66   # nM per molecule in a cell of 1 fL
+        for (d, r, dirn, n), v in sorted(C["cells"].items()):
+            tag = f"cis_{dirn}_{r}_{d}" if n == 160 else f"cis_n{n}_{dirn}_{r}_{d}"
+            N[tag], N[tag + "_se"] = v["c"] * 1e9, v["se_batches"] * 1e9
+        N["cis_copies_per_nM"] = 1 / one
+        if (ROOT / "results" / "cis3d_6X7K.pkl").exists():
+            X = pickle.load(open(ROOT / "results" / "cis3d_6X7K.pkl", "rb"))
+            for (d, r, dirn, n), v in sorted(X["cells"].items()):
+                N[f"cis6x_{dirn}_{r}_{d}"], N[f"cis6x_{dirn}_{r}_{d}_se"] = v["c"] * 1e9, v["se_batches"] * 1e9
+    return N
+
+
 if __name__ == "__main__":
     N = numbers()
     if (ROOT / "results" / "sim3d.pkl").exists():
         N.update(numbers_3d())
+    if (ROOT / "results" / "gene3d.pkl").exists():
+        N.update(numbers_gene3d())
+    if (ROOT / "results" / "tf_genome.pkl").exists():
+        N.update(numbers_tf())
     for k in sorted(N):
         v = N[k]
         print(f"{k:22s} {v:.4g}" if isinstance(v, (float, np.floating)) else f"{k:22s} {v}")

@@ -98,6 +98,63 @@ double ceff_table(double na, double nb, double extra) {
     return dil * pow(10.0, v);
 }
 
+/* Effective concentration (mol/l) between chains on two transcripts that are both attached to the DNA,
+ * from the table of compute_gene3d.py: axes 0 and 1 exposed residues of the chain on the transcript
+ * ahead and behind, axis 2 base pairs between the active sites of the two polymerases, axes 3 and 4
+ * nucleotides between the RNA 3' end and the P site of the ribosome ahead and behind. The first entry
+ * of axes 3 and 4 is the coupled ribosome (expressome), used up to x_coupled nucleotides; beyond that
+ * the table is interpolated in log(nt) over the tethered entries. Spacings beyond the table are
+ * extrapolated with d^-3/2 (Gaussian DNA). */
+#define XNM 16
+#define XDM 24
+#define XRM 8
+static int XN = 0, XD = 0, XR = 0;
+static double xn[XNM], xd[XDM], xr[XRM], x_coupled = 60.0;
+static double xc[XNM * XNM * XDM * XRM * XRM];
+
+int set_trans_table(const double *n, int nn, const double *d, int nd, const double *r, int nr, double coupled, const double *log10c) {
+    if (nn > XNM || nd > XDM || nr > XRM || nr < 3) return -1;
+    XN = nn; XD = nd; XR = nr; x_coupled = coupled;
+    memcpy(xn, n, sizeof(double) * nn); memcpy(xd, d, sizeof(double) * nd); memcpy(xr, r, sizeof(double) * nr);
+    memcpy(xc, log10c, sizeof(double) * nn * nn * nd * nr * nr);
+    return 0;
+}
+
+static void locate_log(const double *ax, int m, double x, int *i, double *w) {
+    if (x <= ax[0]) { *i = 0; *w = 0.0; return; }
+    if (x >= ax[m - 1]) { *i = m - 2; *w = 1.0; return; }
+    int k = 0; while (x > ax[k + 1]) k++;
+    *i = k; *w = log(x / ax[k]) / log(ax[k + 1] / ax[k]);
+}
+
+static void locate_r(double r, int *i, double *w, int *two) {
+    if (r <= x_coupled) { *i = 0; *w = 0.0; *two = 0; return; }
+    *two = 1;
+    if (r <= xr[1]) { *i = 1; *w = 0.0; return; }
+    if (r >= xr[XR - 1]) { *i = XR - 2; *w = 1.0; return; }
+    int k = 1; while (r > xr[k + 1]) k++;
+    *i = k; *w = log(r / xr[k]) / log(xr[k + 1] / xr[k]);
+}
+
+double ceff_trans(double na, double nb, double d_bp, double ra, double rb) {
+    if (XN < 2 || na < xn[0] || nb < xn[0]) return 0.0;
+    double dil = 1.0;
+    if (d_bp > xd[XD - 1]) { dil = pow(xd[XD - 1] / d_bp, 1.5); d_bp = xd[XD - 1]; }
+    int ia, ib, id, ira, irb, ta, tb; double wa, wb, wd, wra, wrb;
+    locate(xn, XN, na, &ia, &wa); locate(xn, XN, nb, &ib, &wb); locate_log(xd, XD, d_bp, &id, &wd);
+    locate_r(ra, &ira, &wra, &ta); locate_r(rb, &irb, &wrb, &tb);
+    double v = 0.0;
+    for (int a = 0; a < 2; a++) for (int b = 0; b < 2; b++) for (int e = 0; e < 2; e++)
+        for (int f = 0; f < 1 + ta; f++) for (int g = 0; g < 1 + tb; g++) {
+            double w = (a ? wa : 1 - wa) * (b ? wb : 1 - wb) * (e ? wd : 1 - wd)
+                     * (ta ? (f ? wra : 1 - wra) : 1.0) * (tb ? (g ? wrb : 1 - wrb) : 1.0);
+            if (w == 0.0) continue;
+            size_t k = ((((size_t)(ia + a) * XN + (ib + b)) * XD + (id + e)) * XR + (ira + f)) * XR + (irb + g);
+            v += w * xc[k];
+        }
+    return dil * pow(10.0, v);
+}
+
 /* hazard for two chains on the same mRNA: exposed lengths ni >= nj are not assumed; sep in codons */
 static double hazard_cis(const double *kern, int pi, int pj) {
     int tunnel = (int)kern[13], n_on = (int)kern[12];
@@ -211,12 +268,19 @@ int simulate_disp(const double *par, const double *kern, double *out,
  * par[15] territory volume (litre; <=0: no territory pairing)    par[16] bp_len (A per bp of DNA)
  * par[17] unused (a ribosome can never pass the polymerase; T7 is modelled by a faster v_tx)
  * par[18] refresh (recompute pair hazards every this many events)
+ * par[19] chains on two transcripts attached to the DNA: 0 = equivalent flexible tether and the table
+ *         of compute_kernel.py, 1 = structure-based table of compute_gene3d.py (set_trans_table)
+ * par[20] coupled lead ribosome (0/1): the first ribosome binds a nascent transcript with rate par[21],
+ *         and while it is in the coding region the polymerase cannot run more than par[22] codons ahead of it
  *
  * out[0] chains released free            out[1] paired in cis (same mRNA)
  * out[2] paired between sibling nascent transcripts   out[3] paired within the territory
  * out[4] measured time    out[5] transcript-seconds   out[6] nascent-transcript-seconds
  * out[7] ribosome-seconds out[8] promoter-on seconds  out[9] transcripts made
  * out[10] chains released from transcripts still attached to the DNA
+ * out[11..13] pairings between sibling transcripts with both, one or neither ribosome coupled to its
+ *         polymerase (P site at most x_coupled nt behind the RNA 3' end)
+ * out[14] summed distance (bp) between the two polymerases at those pairings
  */
 typedef struct {
     int used, nascent, dead, rnap, nrib;
@@ -233,14 +297,17 @@ int simulate_locus(const double *par, const double *kern, double *out) {
     double pon = par[13], poff = par[14], vterr = par[15], bp_len = par[16];
     int refresh = (int)par[18];
     if (refresh < 1) refresh = 1;
+    int tmode = (int)par[19], clead = (int)par[20], gmax = (int)par[22];
+    double lam_first = par[21];
+    if (tmode == 1 && XN < 2) return -2;        /* structure-based table not loaded */
     int tunnel = (int)kern[13], n_on = (int)kern[12];
     double kon = kern[4];
     double h_terr = vterr > 0 ? kon / (6.02214e23 * vterr) : 0.0;
 
     static Tr tr[MAXT];
-    static double ph[40000]; static int pa[40000], pb[40000], pc[40000], pd[40000], pk[40000];
+    static double ph[40000], pdist[40000]; static int pa[40000], pb[40000], pc[40000], pd[40000], pk[40000], pcl[40000];
     memset(tr, 0, sizeof(tr));
-    for (int i = 0; i < 12; i++) out[i] = 0.0;
+    for (int i = 0; i < 16; i++) out[i] = 0.0;
     int promoter = 1, np = 0, stale = 1, since = 0;
     double t = 0.0, hsum = 0.0, terr_pairs = 0.0;
     int tail = 10; /* codons of 3' untranslated region before release */
@@ -269,12 +336,18 @@ int simulate_locus(const double *par, const double *kern, double *out) {
                             if (tr[b].st[j] || tr[b].pos[j] - tunnel < n_on) continue;
                             double la = 3.0 * (tr[a].rnap - tr[a].pos[i]), lb = 3.0 * (tr[b].rnap - tr[b].pos[j]);
                             if (la < 0) la = 0; if (lb < 0) lb = 0;
-                            /* equivalent flexible tether: both mRNA stretches plus the DNA between the polymerases */
-                            double r2 = (la + lb) * kern[9] * kern[10] + dz * dz;
-                            double extra = (r2 / (kern[9] * kern[10]) - kern[8]) / 3.0; if (extra < 2.0) extra = 2.0;
-                            double n1 = tr[a].pos[i] - tunnel, n2 = tr[b].pos[j] - tunnel;
-                            double h = kon * (n1 > n2 ? ceff_table(n1, n2, extra) : ceff_table(n2, n1, extra));
-                            if (h > 0) { ph[np] = h; pa[np] = a; pb[np] = i; pc[np] = b; pd[np] = j; pk[np] = 2; np++; hsum += h; }
+                            double n1 = tr[a].pos[i] - tunnel, n2 = tr[b].pos[j] - tunnel, d_bp = dz / bp_len, h;
+                            if (tmode == 1) {   /* structure-based: expressomes or tethered ribosomes, worm-like DNA */
+                                h = kon * (tr[a].rnap >= tr[b].rnap ? ceff_trans(n1, n2, d_bp, la, lb) : ceff_trans(n2, n1, d_bp, lb, la));
+                            } else {            /* equivalent flexible tether: both mRNA stretches plus the DNA between the polymerases */
+                                double r2 = (la + lb) * kern[9] * kern[10] + dz * dz;
+                                double extra = (r2 / (kern[9] * kern[10]) - kern[8]) / 3.0; if (extra < 2.0) extra = 2.0;
+                                h = kon * (n1 > n2 ? ceff_table(n1, n2, extra) : ceff_table(n2, n1, extra));
+                            }
+                            if (h > 0) {
+                                ph[np] = h; pa[np] = a; pb[np] = i; pc[np] = b; pd[np] = j; pk[np] = 2;
+                                pcl[np] = (la <= x_coupled) + (lb <= x_coupled); pdist[np] = d_bp; np++; hsum += h;
+                            }
                         }
                     }
                 }
@@ -311,7 +384,7 @@ int simulate_locus(const double *par, const double *kern, double *out) {
         for (int a = 0; a < MAXT; a++) {
             if (!tr[a].used) continue;
             if (tr[a].nascent) r_ent += vtx;
-            if (!tr[a].dead) { r_ent += 1.0 / life; r_ent += lam; }
+            if (!tr[a].dead) { r_ent += 1.0 / life; r_ent += (clead && tr[a].nascent && tr[a].nrib == 0) ? lam_first : lam; }
             r_ent += tr[a].nrib * vr;
         }
         total += r_ent; /* upper bound; blocked moves are rejected below (null events) */
@@ -330,6 +403,7 @@ int simulate_locus(const double *par, const double *kern, double *out) {
                     Tr *A = &tr[pa[k]], *B = &tr[pc[k]];
                     if (A->used && B->used && pb[k] < A->nrib && pd[k] < B->nrib && !A->st[pb[k]] && !B->st[pd[k]]) {
                         A->st[pb[k]] = pk[k]; B->st[pd[k]] = pk[k]; stale = 1;
+                        if (pk[k] == 2 && t > Tburn) { out[13 - pcl[k]] += 1; out[14] += pdist[k]; }
                     }
                     break;
                 }
@@ -372,6 +446,7 @@ int simulate_locus(const double *par, const double *kern, double *out) {
                 if (u < vtx) { /* polymerase step, blocked by a polymerase ahead */
                     int ok = 1;
                     for (int b = 0; b < MAXT; b++) if (b != a && tr[b].used && tr[b].nascent && tr[b].rnap > A->rnap && tr[b].rnap - A->rnap <= rfp) ok = 0;
+                    if (ok && clead && !A->dead && A->rnap < L && A->rnap + 1 - (A->nrib ? A->pos[0] : 0) > gmax) ok = 0; /* waits for the lead ribosome, unless the transcript can no longer receive one */
                     if (ok) { A->rnap++; if (A->rnap >= L + tail) { A->nascent = 0; stale = 1; } }
                     goto next;
                 }
@@ -380,13 +455,14 @@ int simulate_locus(const double *par, const double *kern, double *out) {
             if (!A->dead) {
                 if (u < 1.0 / life) { A->dead = 1; goto next; }
                 u -= 1.0 / life;
-                if (u < lam) {
+                double lam_a = (clead && A->nascent && A->nrib == 0) ? lam_first : lam;
+                if (u < lam_a) {
                     if (A->rnap >= fp + rgap && A->nrib < MAXRT - 1 && (A->nrib == 0 || A->pos[A->nrib - 1] >= fp)) {
                         A->pos[A->nrib] = 0; A->st[A->nrib] = 0; A->nrib++;
                     }
                     goto next;
                 }
-                u -= lam;
+                u -= lam_a;
             }
             if (u < A->nrib * vr) {
                 int i = (int)(u / vr); if (i >= A->nrib) i = A->nrib - 1;

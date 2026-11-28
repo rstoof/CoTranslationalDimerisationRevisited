@@ -4,15 +4,16 @@ __pycache__/
 *.so
 .DS_Store
 
-# third-party data that is downloaded by fetch_data.py
+# third-party data that is downloaded by fetch_data.py (RegulonDB and PaxDb are not redistributed)
 data/raw/
 data/bertolini/
 
-# generated
+# generated, not tracked
 results/fig/
 results/*_log.txt
 results_log.txt
 results/clips/
 results/sim3d_batch1.pkl
-results/sim3d_log.txt
+results/gene3d_partial.pkl
+results/tf_genome_table*.pkl
 results/sim3d_log*.txt

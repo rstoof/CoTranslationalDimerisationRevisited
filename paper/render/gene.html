@@ -1,0 +1,69 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>transcribing gene</title></head>
+<body style="margin:0;background:#fff">
+<div id="viewport"></div>
+<!-- NGL viewer (MIT licence), pinned version -->
+<script src="https://unpkg.com/ngl@2.3.1/dist/ngl.js"></script>
+<script>
+// Renders /scene/<run>_scene.json: two copies of an expressome structure (RNA polymerase, NusG, DNA,
+// ribosome), the second placed by its pose, with the free DNA and the nascent chains as tubes.
+// Posts the image and the projected marker points back to the local server.
+const RUN = new URLSearchParams(location.search).get('run') || 'r';
+const post = (name, body) => fetch('/save?name=' + RUN + '_' + name, {method: 'POST', body: body});
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rgb = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+
+function orientation(S, d) {
+  const m = new NGL.Matrix4().makeBasis(new NGL.Vector3(...S.e1), new NGL.Vector3(...S.e2), new NGL.Vector3(...S.e3)).transpose();
+  const q = new NGL.Quaternion().setFromRotationMatrix(m);
+  return new NGL.Matrix4().compose(new NGL.Vector3(-S.centre[0], -S.centre[1], -S.centre[2]), q, new NGL.Vector3(d, d, d));
+}
+
+(async function () {
+  try {
+    const S = await (await fetch('/scene/' + RUN + '_scene.json')).json();
+    const vp = document.getElementById('viewport');
+    vp.style.width = S.width + 'px'; vp.style.height = S.height + 'px';
+    const stage = new NGL.Stage('viewport', {backgroundColor: 'white', cameraType: 'orthographic', cameraFov: 40,
+      clipNear: 0, clipFar: 100, clipDist: 0, fogNear: 100, fogFar: 100, quality: 'high', sampleLevel: 1,
+      lightIntensity: 1.0, ambientIntensity: 0.35});
+    let key = 'auth';
+    for (const copy of S.copies) {
+      const comp = await stage.loadFile('/pdb/' + S.structure, {ext: 'cif', defaultRepresentation: false});
+      const names = new Set(); comp.structure.eachChain(c => names.add(c.chainname));
+      key = S.groups.rrna.auth.filter(x => names.has(x)).length >= S.groups.rrna.label.filter(x => names.has(x)).length ? 'auth' : 'label';
+      const sel = g => '(' + S.groups[g][key].map(x => ':' + x).join(' or ') + ')';
+      const c = copy.colors;
+      comp.addRepresentation('cartoon', {sele: sel('rrna') + ' and nucleic', color: c.rrna, aspectRatio: 3.0, radiusScale: 1.6, subdiv: 4, radialSegments: 8});
+      comp.addRepresentation('base', {sele: sel('rrna') + ' and nucleic', color: c.rrna, radiusScale: 1.0});
+      comp.addRepresentation('cartoon', {sele: sel('rprot') + ' and protein', color: c.rprot, aspectRatio: 4.0, radiusScale: 1.0, subdiv: 4, radialSegments: 8});
+      comp.addRepresentation('cartoon', {sele: sel('rnap') + ' and protein', color: c.rnap, aspectRatio: 4.0, radiusScale: 1.0, subdiv: 4, radialSegments: 8});
+      comp.addRepresentation('cartoon', {sele: sel('nusg') + ' and protein', color: c.nusg, aspectRatio: 4.0, radiusScale: 1.3, subdiv: 4, radialSegments: 8});
+      comp.addRepresentation('cartoon', {sele: sel('dna'), color: c.dna, aspectRatio: 3.0, radiusScale: 2.2, subdiv: 4, radialSegments: 8});
+      comp.addRepresentation('base', {sele: sel('dna'), color: c.dna, radiusScale: 1.4});
+      comp.addRepresentation('cartoon', {sele: sel('mrna'), color: c.mrna, radiusScale: 4.0, aspectRatio: 1.0});
+      const p = copy.pose;
+      if (p) comp.setTransform(new NGL.Matrix4().set(p[0], p[1], p[2], p[9], p[3], p[4], p[5], p[10], p[6], p[7], p[8], p[11], 0, 0, 0, 1));
+    }
+    const shape = new NGL.Shape('tubes', {disableImpostor: true, radialSegments: 12, sphereDetail: 2});
+    for (const t of S.tubes) {
+      for (let i = 0; i < t.xyz.length; i++) {
+        const c = rgb(t.colors[i]);
+        shape.addSphere(t.xyz[i], c, t.radii[i]);
+        if (i > 0) shape.addCylinder(t.xyz[i - 1], t.xyz[i], c, Math.min(t.radii[i - 1], t.radii[i]));
+      }
+    }
+    const sc = stage.addComponentFromObject(shape); sc.addRepresentation('buffer');
+    const d = S.view_height / (2 * Math.tan(20 * Math.PI / 180));
+    stage.viewerControls.orient(orientation(S, d));
+    stage.viewer.requestRender();
+    await sleep(S.settle || 3000);
+    const pts = (S.points || []).map(p => { const v = stage.viewerControls.getPositionOnCanvas(new NGL.Vector3(...p)); return [v.x, v.y]; });
+    await post('points.json', JSON.stringify({key: key, canvas: [vp.clientWidth, vp.clientHeight], points: pts}));
+    const blob = await stage.makeImage({factor: S.factor || 1, antialias: true, trim: false, transparent: false});
+    await post('image.png', blob);
+    await post('done.txt', 'ok');
+  } catch (e) { await post('error.txt', String(e && e.stack || e)); }
+})();
+</script>
+</body></html>

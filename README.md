@@ -28,7 +28,9 @@ A nascent chain can dimerise only while its dimerisation interface is outside th
 | `ctd/disp.py` | re-analysis of the Disome Selective Profiling data of Bertolini et al. 2021 |
 | `ctd/structure.py`, `ctd/pairgeom.py` | mmCIF reader, tunnel exits, nascent chains around the real ribosome shape |
 | `ctd/chain3d.c`, `ctd/chain3d.py` | three-dimensional dynamics of two nascent chains on a tethered pair of ribosomes |
-| `paper/render/` | molecular graphics: `render.py` (Figure 2A), `movie.py` (Figure 4A–F and the movie) |
+| `ctd/gene3d.c`, `ctd/gene3d.py` | nascent chains on two transcripts of one gene: expressome structure, polymerases on a worm-like DNA |
+| `ctd/cis3d.py`, `compute_cis3d.py`, `compute_tf_genome.py` | exploration of transcription factors that bind DNA while they are translated: effective concentration of a nascent chain at a site on its own DNA, and the gene order of *E. coli* transcription factors ([notes](paper/notes_tf_colocalisation.md)) |
+| `paper/render/` | molecular graphics: `render.py` (Figure 2A), `movie.py` (Figure 4A–F and the movie), `gene.py` (Figure 7A) |
 | `ctd/geometry.py`, `ctd/polysome.c`, `ctd/circuits.py` | the 2020 model: equations 1–3, the repressilator and the toggle switch |
 | `compute_*.py` | run the analyses and write `results/*.pkl` |
 | `data/` | derived data (per-codon footprint counts, effective-concentration table) and PDB files |
@@ -46,7 +48,10 @@ To recompute from the stored derived data:
 
     python3 compute_geometry.py          # PDB 9GFT: tunnel exits, distances, Monte Carlo (about 5 minutes)
     python3 compute_kernel.py            # effective concentration as a table (about 6 minutes)
-    python3 compute_tests.py             # tests against the profiling data
+    python3 compute_gene3d.py            # between transcripts of one gene: PDB 6ZTJ, 6X7K (about 3 hours on 8 cores)
+    python3 compute_tests.py             # tests against the profiling data, and the gene-locus simulation
+    python3 compute_cis3d.py             # nascent chain and a site on its own DNA (about 40 minutes)
+    python3 fetch_data.py tf && python3 compute_tf_genome.py   # gene order of E. coli transcription factors (about 1 minute)
     python3 compute_model.py             # validation of the closed form against simulations
     python3 compute_3d.py                # three-dimensional simulations (about 90 minutes on 8 cores)
     python3 compute.py                   # the 2020 model (first part of the work)
@@ -55,6 +60,7 @@ The molecular graphics are stored in `paper/figures/` (`render_structure.png`, `
 
     python3 paper/render/render.py       # the two ribosomes of Figure 2A
     python3 paper/render/movie.py        # snapshots of Figure 4 and the movie (also needs ffmpeg)
+    python3 paper/render/gene.py         # two transcribing complexes on one gene, Figure 7A
 
 To rebuild the derived data from the public sources (needs `h5py`):
 
@@ -67,10 +73,12 @@ To rebuild the derived data from the public sources (needs `h5py`):
 
 - Bertolini M et al. *Science* 371:57–64 (2021): footprint profiles from GEO GSE151959. Table S1 itself is downloaded by `fetch_data.py` and not redistributed here; `data/disp_human.npz` keeps four of its columns (gene name, onset codon, confidence flag and RPKM).
 - Campbell A et al. *Mol. Cell* 85:999–1007 (2025): PDB 9GFT, two collided *E. coli* ribosomes.
+- Webster MW et al. *Science* 369:1355–1359 (2020): PDB 6ZTJ, NusG-coupled expressome; Wang C et al. *Science* 369:1359–1365 (2020): PDB 6X7K, coupled transcription-translation complex.
 - PDB 4AC0 (TetR), 1LBI (LacI), 3BDN (λ cI).
+- Salgado H et al. *Nucleic Acids Res.* 52:D255–D264 (2024): RegulonDB 14.5.1, binding sites of *E. coli* transcription factors; The UniProt Consortium *Nucleic Acids Res.* 53:D609–D617 (2025): DNA-binding regions; Huang Q et al. *Mol. Cell. Proteomics* 22:100640 (2023): PaxDb 5.0, protein abundances. `fetch_data.py tf` downloads them into `data/raw/`; they are not redistributed here, and the per-factor table written by `compute_tf_genome.py` is not tracked by git. RegulonDB data are free for academic and non-commercial use only.
 
 ## Licence
 
 - **Code** (the Python and C sources, the HTML pages in `paper/render/` and `report_template.html`): MIT licence, see [LICENSE](LICENSE).
 - **Text, figures and results** (the manuscript and notes in `paper/`, everything in `paper/figures/`, `report.html` and `results/`): [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/), copyright 2026 Ruud Stoof.
-- **Data** in `data/`: the PDB files are in the public domain (CC0, wwPDB). `disp_ecoli.npz` and `disp_human.npz` are re-processed from GEO GSE151959 (the human file also from Table S1) of Bertolini et al. (2021); please cite that paper when you reuse them. `disome_geometry.npz` and `kernel_table.npz` were computed here from PDB 9GFT and are CC BY 4.0.
+- **Data** in `data/`: the PDB files are in the public domain (CC0, wwPDB). `disp_ecoli.npz` and `disp_human.npz` are re-processed from GEO GSE151959 (the human file also from Table S1) of Bertolini et al. (2021); please cite that paper when you reuse them. `disome_geometry.npz`, `kernel_table.npz` and `trans_kernel_table.npz` were computed here from PDB 9GFT, 6ZTJ and 6X7K and are CC BY 4.0.

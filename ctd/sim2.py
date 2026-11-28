@@ -28,12 +28,34 @@ def _lib():
         _LIB.ceff_table.argtypes = [ctypes.c_double] * 3
         _LIB.ceff_table.restype = ctypes.c_double
         _LIB.set_table.argtypes = [DP, ctypes.c_int, DP, ctypes.c_int, DP]
+        _LIB.set_trans_table.argtypes = [DP, ctypes.c_int, DP, ctypes.c_int, DP, ctypes.c_int, ctypes.c_double, DP]
+        _LIB.set_trans_table.restype = ctypes.c_int
+        _LIB.ceff_trans.argtypes = [ctypes.c_double] * 5
+        _LIB.ceff_trans.restype = ctypes.c_double
+        _LIB.simulate_locus.restype = ctypes.c_int
         tab = _HERE.parent / "data" / "kernel_table.npz"
         if tab.exists():
             t = np.load(tab)
             n, e, c = (np.ascontiguousarray(t[k], dtype=np.float64) for k in ("n", "extra", "log10c"))
             _LIB.set_table(n.ctypes.data_as(DP), len(n), e.ctypes.data_as(DP), len(e), c.ctypes.data_as(DP))
+        load_trans_table()
     return _LIB
+
+
+def load_trans_table(path=None):
+    """Load the between-transcript table of compute_gene3d.py (axes: chain ahead, chain behind,
+    polymerase spacing in bp, nt from RNA 3' end to the P site ahead and behind)."""
+    lib = _LIB if _LIB is not None else _lib()
+    path = Path(path) if path else _HERE.parent / "data" / "trans_kernel_table.npz"
+    if not path.exists():
+        return False
+    t = np.load(path)
+    n, d, r, c = (np.ascontiguousarray(t[k], dtype=np.float64) for k in ("n", "d", "r", "log10c"))
+    rc = lib.set_trans_table(n.ctypes.data_as(DP), len(n), d.ctypes.data_as(DP), len(d), r.ctypes.data_as(DP), len(r),
+                              float(t["coupled_nt"]), np.ascontiguousarray(c).ctypes.data_as(DP))
+    if rc != 0:
+        raise RuntimeError("between-transcript table too large for polysome2.c")
+    return True
 
 
 @dataclass
@@ -69,6 +91,19 @@ class Kernel:
 def ceff(n_lead, n_trail, extra_codons=0.0):
     """Effective concentration (M) from the structure-based table."""
     return _lib().ceff_table(float(n_lead), float(n_trail), float(extra_codons))
+
+
+def ceff_trans(n_ahead, n_behind, d_bp, r_ahead, r_behind):
+    """Effective concentration (M) between chains on two transcripts attached to the DNA (compute_gene3d.py)."""
+    return _lib().ceff_trans(float(n_ahead), float(n_behind), float(d_bp), float(r_ahead), float(r_behind))
+
+
+def ceff_tether(n1, n2, d_bp, r1, r2, k=None):
+    """The equivalent flexible tether used before the structure-based table (for comparison)."""
+    k = k or Kernel()
+    r2_ = (r1 + r2) * k.nt_len * k.b_rna + (3.4 * d_bp) ** 2
+    extra = max((r2_ / (k.nt_len * k.b_rna) - k.linker0) / 3.0, 2.0)
+    return ceff(max(n1, n2), min(n1, n2), extra)
 
 
 @dataclass
@@ -123,6 +158,10 @@ class LocusParams:
     territory_radius: float = 0.0  # um; 0 = no pairing between separate transcripts off the DNA
     bp_len: float = 3.4
     refresh: int = 25
+    trans_model: str = "3d"        # "3d": compute_gene3d.py table; "tether": equivalent flexible tether
+    coupled_lead: bool = False     # lead ribosome stays coupled to the polymerase (expressome)
+    lam_first: float = 1.0         # 1/s, binding of the lead ribosome when coupled_lead
+    gap_max: int = 20              # codons the polymerase may run ahead of the lead ribosome when coupled_lead
     kernel: Kernel = field(default_factory=Kernel)
 
 
@@ -131,13 +170,19 @@ def simulate_locus(p: LocusParams) -> dict:
     vterr = 4 / 3 * np.pi * (p.territory_radius * 1e-5) ** 3 * 1e3 if p.territory_radius > 0 else 0.0  # litre
     par = np.array([p.L, p.k_tx, p.v_tx, p.lam, p.v_rib, min(p.kterm, p.v_rib), p.footprint, p.rnap_footprint,
                     p.rnap_gap, p.mrna_life, p.T, p.T_burn, p.seed, p.p_on, p.p_off, vterr, p.bp_len, 1.0,
-                    p.refresh], dtype=np.float64)
+                    p.refresh, {"tether": 0, "3d": 1}[p.trans_model], float(p.coupled_lead), p.lam_first,
+                    p.gap_max], dtype=np.float64)
     kern = p.kernel.array(p.v_rib, p.L)
-    out = np.zeros(12)
-    lib.simulate_locus(*(a.ctypes.data_as(DP) for a in (par, kern, out)))
+    out = np.zeros(16)
+    rc = lib.simulate_locus(*(a.ctypes.data_as(DP) for a in (par, kern, out)))
+    if rc == -2:
+        raise RuntimeError("data/trans_kernel_table.npz is missing: run compute_gene3d.py first")
     n = out[0:4].sum()
     t = out[4]
+    npair = out[11:14].sum()
     return dict(n=int(n), free=out[0] / n, cis=out[1] / n, sibling=out[2] / n, territory=out[3] / n,
                 alpha=out[1:4].sum() / n, protein_rate=n / t, dimer_rate=out[1:4].sum() / 2 / t,
                 transcripts=out[5] / t, nascent=out[6] / t, ribosomes=out[7] / t, on_fraction=out[8] / t,
-                tx_rate=out[9] / t, from_nascent=out[10] / n)
+                tx_rate=out[9] / t, from_nascent=out[10] / n,
+                sibling_pairs=int(npair), sibling_both_coupled=out[11] / max(npair, 1), sibling_one_coupled=out[12] / max(npair, 1),
+                sibling_none_coupled=out[13] / max(npair, 1), sibling_spacing_bp=out[14] / max(npair, 1))

@@ -434,8 +434,142 @@ def fig6():
     save(fig, "fig6_circuits")
 
 
+# ---------------------------------------------------------------------------------------- figure 7
+def fig7():
+    """Two transcribing complexes on one gene (compute_gene3d.py, paper/render/gene.py) and the pairs
+    between transcripts in the gene-locus simulation (compute_tests.py locus)."""
+    from ctd.sim2 import ceff_tether
+    T3 = pickle.load(open(ROOT / "results" / "gene3d.pkl", "rb"))
+    Lc = R["locus"]
+    fig = plt.figure(figsize=(10.0, 9.3), constrained_layout=True)
+    gs = fig.add_gridspec(2, 2, height_ratios=[1.35, 1.0])
+    # A: rendering
+    ax = fig.add_subplot(gs[0, :])
+    img = plt.imread(FIG / "render_gene.png")
+    meta = json.loads((FIG / "render_gene.json").read_text())
+    h = meta["view_height_A"] / 10.0; w = h * meta["aspect"]
+    ax.imshow(img, extent=(0, w, 0, h), interpolation="antialiased", zorder=0)
+    P = {k: np.array(v) * (w, h) for k, v in meta["points"].items()}
+    halo = [pe.Stroke(linewidth=3.0, foreground="white"), pe.Normal()]
+    def label(key, text, dx, dy, ha="left"):
+        ax.annotate(text, P[key], P[key] + np.array([dx, dy]), fontsize=8.5, ha=ha, va="center", color=INK, path_effects=halo,
+                    arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8, shrinkA=1, shrinkB=3))
+    label("ribA", "ribosome coupled to the\npolymerase ahead", 5.0, 9.5)
+    label("ribB", "ribosome coupled to the\npolymerase behind", -5.0, 9.5, ha="right")
+    label("rnapA", "RNA polymerase\nwith NusG", 4.0, -7.0)
+    label("dna_mid", f"DNA, {meta['d_bp']} bp between the active sites", 0.0, -8.0, ha="center")
+    label("meet", "nascent chains,\ninterfaces in purple", 0.0, 9.0, ha="center")
+    ink = np.argwhere(img[..., :3].min(-1) < 0.97)                                  # extent of the drawing in the image
+    iy0, ix0 = ink.min(0) / img.shape[:2]; iy1, ix1 = ink.max(0) / img.shape[:2]
+    xl, xr, yb, yt = ix0 * w - 4.0, ix1 * w + 4.0, (1 - iy1) * h - 3.0, (1 - iy0) * h + 4.0
+    x0 = xl + 3.0; y0 = yb + 2.5
+    ax.plot([x0, x0 + 10], [y0, y0], color=INK, lw=2.2, solid_capstyle="butt")
+    ax.text(x0 + 5, y0 + 0.8, "10 nm", ha="center", va="bottom", fontsize=8)
+    ax.set_xlim(xl, xr); ax.set_ylim(yb, yt); ax.set_aspect("equal"); ax.set_axis_off()
+    panel(ax, "A")
+    # B: effective concentration against the spacing of the polymerases
+    ax = fig.add_subplot(gs[1, 0])
+    ng, dg, rg = list(T3["n_grid"]), np.asarray(T3["d_grid"], float), list(T3["r_grid"])
+    n = 160; i = ng.index(n)
+    cases = ((0, C[2], "both ribosomes coupled"), (rg.index(360), C[3], "both ribosomes 360 nt behind\ntheir polymerase"))
+    for k, col, lab in cases:
+        y = T3["table"][i, i, :, k, k] * 1e9
+        ax.plot(dg, y, "o-", color=col, ms=3.5, mec="white", mew=0.5, label=lab)
+        var = [np.array([T3["cells"][("6ZTJ", int(d), int(rg[k]), int(rg[k]), Pv)]["table"][i, i] for d in dg]) * 1e9
+               for Pv in (400.0, 600.0)]
+        ax.fill_between(dg, np.minimum(*var), np.maximum(*var), color=col, alpha=0.15, lw=0)
+        old = np.array([ceff_tether(n, n, d, rg[k], rg[k]) for d in dg]) * 1e9
+        ax.plot(dg, old, ":", color=col, lw=1.4)
+    ax.plot(dg, T3["table_6X7K"][i, i, :, 0, 0] * 1e9, "--", color=C[2], lw=1.3, label="both coupled, PDB 6X7K")
+    ax.plot([], [], ":", color=MUTED, lw=1.4, label="earlier approximation")
+    ax.fill_between([], [], [], color=MUTED, alpha=0.2, lw=0, label="persistence length 40 to 60 nm")
+    ax.set_xscale("log"); ax.set_yscale("log")
+    ax.set_xlabel("base pairs between the two polymerases"); ax.set_ylabel(f"effective concentration (nM), {n} residues each")
+    ax.legend(fontsize=7.3, loc="lower left"); panel(ax, "B")
+    # C: chains paired between transcripts in the gene-locus simulation
+    ax = fig.add_subplot(gs[1, 1])
+    lab0 = "N-terminal interface"
+    series = (("", C[3], "-", "o", "independent loading"), ("tether", C[3], ":", "o", None),
+              ("coupled lead", C[2], "-", "s", "coupled lead ribosome"), ("coupled lead, tether", C[2], ":", "s", None),
+              ("coupled lead, 6X7K", C[2], "--", "s", "coupled lead, PDB 6X7K"))
+    for key, col, ls, mk, lab in series:
+        k = (lab0, "territory 0.2 um", key) if key else (lab0, "territory 0.2 um")
+        if k not in Lc:
+            continue
+        r = Lc[k]
+        tx = np.array([q["tx_rate"] for q in r]); sib = np.array([q["sibling"] if q["sibling"] * q["n"] >= 6 else np.nan for q in r]) * 100
+        ok = np.isfinite(sib)
+        ax.plot(tx[ok], sib[ok], ls=ls, marker=mk, color=col, ms=4 if ls == "-" else 3, mec="white", mew=0.5,
+                mfc=col if ls == "-" else "white", lw=1.6 if ls == "-" else 1.2, label=lab)
+    ax.plot([], [], ":", color=MUTED, lw=1.2, label="earlier approximation")
+    ax.set_xscale("log"); ax.set_yscale("log")
+    ax.set_xlabel("transcripts per second"); ax.set_ylabel("chains paired between transcripts (%)")
+    ax.legend(fontsize=7.3, loc="upper left"); panel(ax, "C")
+    save(fig, "fig7_gene")
+
+
+# ------------------------------------------------------------------------------- transcription factors
+def fig_tf():
+    """Could a transcription factor bind DNA while it is translated? (paper/notes_tf_colocalisation.md)
+    A: E. coli TFs with at most three target operons: fraction with a binding site within X of the gene, by the
+    time the DNA-binding domain is outside the ribosome before release (compute_tf_genome.py).
+    B: effective concentration of the N-terminus of a nascent chain at a site on the DNA of its own gene
+    (compute_cis3d.py). Written with Claude Sonnet 5.5."""
+    TG = pickle.load(open(ROOT / "results" / "tf_genome.pkl", "rb"))
+    CS = pickle.load(open(ROOT / "results" / "cis3d.pkl", "rb"))
+    fig, axs = plt.subplots(1, 2, figsize=(10.0, 4.0), constrained_layout=True)
+    ax = axs[0]
+    def wilson(k, n, z=1.96):
+        p = k / n; den = 1 + z * z / n; c = (p + z * z / (2 * n)) / den
+        h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+        return c - h, c + h
+    xs = (1000, 3000, 10000, 30000)
+    for k, (col, mk, lab, side) in enumerate(((C[0], "o", "domain outside the ribosome for 8 s or more", "a"), (C[1], "s", "domain outside for less than 3 s", "b"))):
+        g = [TG["groups"][("<= 3 target operons", "window >= 8 s vs < 3 s", X)] for X in xs]
+        n = [q[f"n_{side}"] for q in g]; f = np.array([q[f"obs_{side}"] for q in g])
+        ci = np.array([wilson(round(fi * ni), ni) for fi, ni in zip(f, n)])
+        x = np.arange(4) + (k - 0.5) * 0.14
+        ax.errorbar(x, f, yerr=[f - ci[:, 0], ci[:, 1] - f], fmt=mk, color=col, ms=6, mec="white", mew=0.7, capsize=2.5, lw=1.4,
+                    label=f"{lab} (n = {n[0]})")
+    exp = [np.mean([TG["groups"][("<= 3 target operons", "window >= 8 s vs < 3 s", X)][k] for k in ("exp_a", "exp_b")]) for X in xs]
+    ax.plot(np.arange(4), exp, "_", color=INK, ms=16, mew=2, label="expected for a randomly placed gene")
+    ax.set_yscale("log"); ax.set_ylim(5e-4, 1.6)
+    ax.set_xticks(range(4), ["1 kb", "3 kb", "10 kb", "30 kb"]); ax.set_xlim(-0.5, 3.5)
+    ax.set_xlabel("a binding site lies within this distance of the gene"); ax.set_ylabel("fraction of transcription factors")
+    ax.legend(fontsize=7.5, loc="center left", bbox_to_anchor=(0.0, 0.64)); panel(ax, "A")
+    # B
+    ax = axs[1]
+    def curve(r, dirn, n=160):
+        keys = sorted(k for k in CS["cells"] if k[1] == r and k[2] == dirn and k[3] == n)
+        D = np.array([k[0] for k in keys], float)
+        return D, np.array([CS["cells"][k]["c"] for k in keys]) * 1e9, np.array([CS["cells"][k]["se_batches"] for k in keys]) * 1e9
+    far = np.logspace(np.log10(3200), np.log10(30000), 20)
+    for (r, dirn, col, ls, lab) in ((40, "down", C[0], "-", "ribosome coupled to the polymerase, site downstream"),
+                                    (40, "up", C[0], "--", "coupled, site upstream"),
+                                    (360, "down", C[1], "-", "ribosome 360 nt behind the polymerase, site downstream"),
+                                    (360, "up", C[1], "--", "360 nt behind, site upstream")):
+        D, v, e = curve(r, dirn)
+        if not len(D):
+            continue
+        ok = v > 0.2
+        ax.errorbar(D[ok], v[ok], yerr=e[ok], fmt="o", ls=ls, color=col, ms=4, mec="white", mew=0.5, capsize=2, lw=1.4, label=lab)
+        if D[-1] == 3200:
+            ax.plot(far, v[-1] * (D[-1] / far) ** 1.5, ":", color=col, lw=1.2)
+    ax.set_xscale("log"); ax.set_yscale("log"); ax.set_ylim(0.3, 4000); ax.set_xlim(70, 40000)
+    if "copies" in TG:                      # free concentration of a typical TF (PaxDb, about 3e6 proteins per cell)
+        q = TG["copies"]["quartiles"]       # 10, 25, 50, 75, 90 percent
+        for cp, lab in ((q[1], "lower quartile"), (q[2], "median TF")):
+            ax.axhline(cp * ONE_PER_CELL * 1e9, color=MUTED, lw=0.9, ls=(0, (4, 3)), zorder=1)
+            ax.text(39000, cp * ONE_PER_CELL * 1e9 * 1.12, f"{lab}: {cp:.0f} copies", fontsize=7.2, color=INK2, ha="right", va="bottom")
+    sec = ax.secondary_yaxis("right", functions=(lambda y: y / (ONE_PER_CELL * 1e9), lambda y: y * ONE_PER_CELL * 1e9))
+    sec.set_ylabel("equivalent copies per cell (1 fL)")
+    ax.set_xlabel("base pairs between the polymerase and the site"); ax.set_ylabel("effective concentration at the site (nM)")
+    ax.legend(fontsize=7.3, loc="lower left"); panel(ax, "B")
+    save(fig, "figS_tf_colocalisation")
+
+
 if __name__ == "__main__":
-    which = sys.argv[1:] or ["fig1", "fig2", "fig3", "fig4", "fig5", "fig6"]
+    which = sys.argv[1:] or ["fig1", "fig2", "fig3", "fig4", "fig5", "fig6", "fig7"]
     for name in which:
         globals()[name]()
     print("figures written to", FIG)

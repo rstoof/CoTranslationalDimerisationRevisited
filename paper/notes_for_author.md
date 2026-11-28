@@ -39,6 +39,17 @@ Most journals ask for a statement on the use of AI tools. A draft is in the sect
 16. The TetR structure (PDB 4AC0) has no associated paper; it is cited as a database entry. A published TetR dimer structure may be preferable.
 17. Bibliographic details were checked against Crossref, Europe PMC and the PDB. The descriptions of what each paper shows were written from memory, except for Bertolini et al. (full text read), and Brandt et al. and Bakshi et al. (abstracts read).
 
+## Added on 28 November 2026 (Claude Sonnet 5.5)
+
+18. **The T7 sentence** at the end of section 2.7 says that the *E. coli* constructs of Bertolini et al. are expressed under a T7 promoter and that T7 RNA polymerase runs about eight times faster than ribosomes. The first part I checked in Tables S3 and S5 of that paper (pET vectors; the sequences start with the T7 promoter); the second is from the abstract of Iost et al. 1992 (measured on *lacZ* at 32 °C).
+19. **The persistence length of DNA** (50 nm, Methods 4.8) is cited to Bustamante et al. 1994, which I have not read (Europe PMC has no abstract). 50 nm is the usual value; please check the number against the paper or cite a review.
+20. **The two expressome structures** (PDB 6ZTJ, 6X7K) are described from their PDB entries and from the bibliographic details of Webster et al. and Wang et al.; I have not read those two papers. Burmann et al. 2010 (NusG links polymerase and ribosome) was checked against its abstract.
+21. **Transcription factors that bind while translated.** An exploration of this hypothesis is in `paper/notes_tf_colocalisation.md`. It is not in the manuscript. The short version: the gene order of *E. coli* TFs shows strong colocalisation that does not depend on how early the DNA-binding domain is exposed, and a nascent chain would meet a site on its own DNA at tens of nM beyond 0.4 kb. I suggest at most a paragraph in the discussion.
+22. **The AI declaration** now lists Claude Sonnet 5.5 next to Fable 5.2 and Opus 5.5. Opus 5.5 wrote the geometry of the transcribing complexes (`ctd/gene3d.*`, `compute_gene3d.py`, `paper/render/gene.*`); Sonnet 5.5 wrote the exploration of transcription factors and the text added on this date.
+23. **Two transcribing complexes (section 2.7, Methods 4.8, Figure 7).** The effective concentration between chains on two transcripts of one gene comes from one expressome structure (PDB 6ZTJ; PDB 6X7K as a check), worm-like DNA that leaves the polymerases along the axes of the DNA duplexes of the structure, and ribosomes that are either coupled (P site at most 60 nt behind the RNA 3′ end) or separate bodies tethered by the free RNA. Not included: supercoiling and compaction of the chromosome, other proteins on the DNA, other ribosomes on the RNA, and the affinity or kinetics of the pairing itself. The values change by up to a factor 2.6 between the two structures, so treat them as good to a factor of two to three. 85% of the cells reach a relative standard error below 6%; the worst is 17%.
+24. **The coupled lead ribosome is an upper bound.** In that variant the first ribosome always stays coupled to its polymerase, which cannot run more than 20 codons ahead. I have not checked how often this holds in cells. The conclusion of section 2.7 (a linear regime, to within about ten percent) holds with and without it.
+25. **The numbers of section 2.7 changed a little** with this version: pairs between transcripts are 0.2, 1.4 and 4.6% of the chains at 0.01, 0.1 and 1 transcript per second (before: 0.1, 1.5 and 5.2%), and the flexible-tether approximation that was used before gives almost the same (0.14, 1.4 and 4.8%), although its effective concentrations are wrong by up to a factor 100 at short and long spacings.
+
 ## Style
 
 The wording follows the 2020 preprint: first person plural, British spelling ("dimerisation", "modelling"), connectors such as "This is," and "In what follows", bracketed roman numerals for lists, "in-vivo" with a hyphen, and the same section order (Introduction, Results and Discussion, Conclusion, Methods).
@@ -48,8 +59,10 @@ The wording follows the 2020 preprint: first person plural, British spelling ("d
     python3 compute_geometry.py && python3 compute_kernel.py     # structure-based geometry (about 10 minutes)
     python3 compute_tests.py && python3 compute_model.py         # tests against data, validation of the model
     python3 compute_3d.py                                        # three-dimensional simulations (about 90 minutes)
-    python3 paper/render/render.py && python3 paper/render/movie.py   # molecular graphics (needs Chrome and ffmpeg)
-    python3 paper/make_figures.py                                # figures 1 to 6
+    python3 compute_gene3d.py                                    # transcribing complexes on one gene (about 3 hours on 8 cores)
+    python3 compute_tests.py locus                               # gene-locus simulations that use that table (about 5 minutes)
+    python3 paper/render/render.py && python3 paper/render/movie.py && python3 paper/render/gene.py   # molecular graphics (needs Chrome and ffmpeg)
+    python3 paper/make_figures.py                                # figures 1 to 7
     python3 paper/quoted_numbers.py                              # every number quoted in the text
 
 The manuscript is plain Markdown with LaTeX mathematics, which GitHub renders. `pandoc paper/manuscript.md -o manuscript.docx` (or `.tex`) converts it for submission.

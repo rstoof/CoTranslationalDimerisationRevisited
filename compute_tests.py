@@ -163,27 +163,52 @@ def _locus(p):
     return simulate_locus(p)
 
 
+def _use_table(path):
+    """Worker initializer: use another between-transcript table (the 6X7K check)."""
+    from ctd import sim2
+    sim2.load_trans_table(path)
+
+
+def _t_locus(q):
+    """Simulated time (s): about 10^5 chains per run at every transcription rate q, at most 2x10^5 s."""
+    return float(min(2.0e5, max(3000.0, 6000.0 / q)))
+
+
 def experiment_locus(kern_fit, ex):
     out = {}
     ktx = np.logspace(-2.5, 0, 11)
-    base = dict(L=300, lam=0.1, T=4.0e4, mrna_life=180.0)
+    base = dict(L=300, lam=0.1, mrna_life=180.0)
     for label, n_on in (("N-terminal interface", 100), ("no gate", 0)):
         k = Kernel(mode="structure", kon=1e6, n_on=n_on, tunnel=30, **kern_fit)
         for terr_name, terr in (("DNA-tethered only", 0.0), ("territory 0.2 um", 0.2), ("whole cell", 0.62)):
-            ps = [LocusParams(k_tx=float(q), territory_radius=terr, kernel=k,
-                              T=float(min(4.0e4, max(1500.0, 400.0 / q))), seed=11, **{a: b for a, b in base.items() if a != "T"})
-                  for q in ktx]
+            ps = [LocusParams(k_tx=float(q), territory_radius=terr, kernel=k, T=_t_locus(q), seed=11, **base) for q in ktx]
             out[(label, terr_name)] = list(ex.map(_locus, ps))
     out["ktx"] = ktx
-    # bursty promoter: same mean transcription rate reached by switching a strong promoter on and off
+    # comparisons for the N-terminal interface and a territory of 0.2 um: the equivalent flexible tether used
+    # before the structure-based table, and a lead ribosome that stays coupled to its polymerase
     k = Kernel(mode="structure", kon=1e6, n_on=100, tunnel=30, **kern_fit)
+    variants = {"tether": dict(trans_model="tether"), "coupled lead": dict(coupled_lead=True),
+                "coupled lead, tether": dict(coupled_lead=True, trans_model="tether")}
+    for name, extra in variants.items():
+        ps = [LocusParams(k_tx=float(q), territory_radius=0.2, kernel=k, T=_t_locus(q), seed=11, **base, **extra) for q in ktx]
+        out[("N-terminal interface", "territory 0.2 um", name)] = list(ex.map(_locus, ps))
+    # second expressome structure (PDB 6X7K) for the coupled cells of the table
+    alt = OUT / "trans_kernel_table_6X7K.npz"
+    if alt.exists():
+        with ProcessPoolExecutor(max_workers=8, initializer=_use_table, initargs=(str(alt),)) as ex2:
+            for name, extra in (("6X7K", {}), ("coupled lead, 6X7K", dict(coupled_lead=True))):
+                ps = [LocusParams(k_tx=float(q), territory_radius=0.2, kernel=k, T=_t_locus(q), seed=11, **base, **extra) for q in ktx]
+                out[("N-terminal interface", "territory 0.2 um", name)] = list(ex2.map(_locus, ps))
+    # bursty promoter: same mean transcription rate reached by switching a strong promoter on and off
     on_frac = np.array([0.03, 0.06, 0.12, 0.25, 0.5, 1.0])
-    ps = [LocusParams(k_tx=0.5, p_on=float(f / (1 - f + 1e-9) / 60.0) if f < 1 else 0.0, p_off=1 / 60.0 if f < 1 else 0.0,
-                      territory_radius=0.2, kernel=k, T=float(min(4.0e4, 3000.0 / f)), seed=5, L=300, lam=0.1) for f in on_frac]
-    out["bursty"] = dict(on_frac=on_frac, res=list(ex.map(_locus, ps)))
+    for name, extra in (("bursty", {}), ("bursty, coupled lead", dict(coupled_lead=True))):
+        ps = [LocusParams(k_tx=0.5, p_on=float(f / (1 - f + 1e-9) / 60.0) if f < 1 else 0.0, p_off=1 / 60.0 if f < 1 else 0.0,
+                          territory_radius=0.2, kernel=k, T=float(min(2.0e5, 8000.0 / f)), seed=5, L=300, lam=0.1, **extra)
+              for f in on_frac]
+        out[name] = dict(on_frac=on_frac, res=list(ex.map(_locus, ps)))
     # polymerase speed: coupled (15 codons/s) versus a polymerase that outruns the ribosomes (T7-like)
-    out["speed"] = {v: simulate_locus(LocusParams(k_tx=0.1, v_tx=v, territory_radius=0.0, kernel=k, T=4.0e4, L=300, lam=0.1))
-                    for v in (15.0, 75.0)}
+    out["speed"] = dict(zip((15.0, 75.0), ex.map(_locus, [LocusParams(k_tx=0.1, v_tx=v, territory_radius=0.0, kernel=k, T=1.0e5,
+                                                                      L=300, lam=0.1) for v in (15.0, 75.0)])))
     return out
 
 
